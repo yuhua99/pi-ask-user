@@ -18,8 +18,6 @@ export async function runAskUserUi(
   questions: QuestionData[],
 ): Promise<AskUserDetails> {
   const result = await ctx.ui.custom<AskUserDetails>((tui, theme, _keybindings, done) => {
-    const showSubmitTab =
-      questions.length > 1 || questions.some((question) => question.multiSelect === true);
     const totalTabs = questions.length + 1;
     let currentTab = 0;
     let optionIndex = 0;
@@ -55,6 +53,10 @@ export async function runAskUserUi(
       return questions[currentTab];
     }
 
+    function isSubmitTab() {
+      return currentTab === questions.length;
+    }
+
     function currentOptions(): RenderOption[] {
       const question = currentQuestion();
       return question ? [...question.options, { label: TYPE_SOMETHING_LABEL, isOther: true }] : [];
@@ -75,8 +77,20 @@ export async function runAskUserUi(
       return questions.every((_, index) => isAnswered(index));
     }
 
+    function writeAnswer(index: number, selected: string[], custom: string | undefined) {
+      if (selected.length === 0 && !custom) {
+        answers.delete(index);
+        return;
+      }
+      answers.set(index, {
+        question: questions[index].question,
+        ...(selected.length ? { selected } : {}),
+        ...(custom ? { custom } : {}),
+      });
+    }
+
     function saveSingleOption(index: number, label: string) {
-      answers.set(index, { question: questions[index].question, selected: [label] });
+      writeAnswer(index, [label], undefined);
     }
 
     function toggleMultiOption(index: number, label: string) {
@@ -85,45 +99,16 @@ export async function runAskUserUi(
       const nextSelected = selected.includes(label)
         ? selected.filter((item) => item !== label)
         : [...selected, label];
-      const custom = answer?.custom;
-
-      if (nextSelected.length === 0 && !custom) {
-        answers.delete(index);
-      } else {
-        answers.set(index, {
-          question: questions[index].question,
-          ...(nextSelected.length ? { selected: nextSelected } : {}),
-          ...(custom ? { custom } : {}),
-        });
-      }
+      writeAnswer(index, nextSelected, answer?.custom);
     }
 
     function saveCustom(index: number, custom: string) {
       const question = questions[index];
       const selected = !custom || question.multiSelect ? (answers.get(index)?.selected ?? []) : [];
-
-      if (!custom) {
-        if (selected.length) {
-          answers.set(index, { question: question.question, selected });
-        } else {
-          answers.delete(index);
-        }
-        return;
-      }
-
-      answers.set(index, {
-        question: question.question,
-        ...(selected.length ? { selected } : {}),
-        custom,
-      });
+      writeAnswer(index, selected, custom);
     }
 
     function advanceAfterSingleAnswer() {
-      if (!showSubmitTab) {
-        finish(false);
-        return;
-      }
-
       const nextQuestion = currentTab + 1;
       if (nextQuestion < questions.length && !isAnswered(nextQuestion)) {
         currentTab = nextQuestion;
@@ -135,25 +120,50 @@ export async function runAskUserUi(
       refresh();
     }
 
+    function openCustomEditor() {
+      editMode = true;
+      editor.setText(answers.get(currentTab)?.custom ?? "");
+      refresh();
+    }
+
+    function closeCustomEditor() {
+      saveCustom(currentTab, editor.getText().trim());
+      editMode = false;
+      refresh();
+    }
+
     editor.onSubmit = (value) => {
-      const question = currentQuestion();
-      if (!question) return;
       saveCustom(currentTab, value.trim());
       editMode = false;
-      editor.setText("");
-      if (!question.multiSelect && isAnswered(currentTab)) {
+      refresh();
+      const question = currentQuestion();
+      if (question && !question.multiSelect && isAnswered(currentTab)) {
         advanceAfterSingleAnswer();
-      } else {
-        refresh();
       }
     };
 
+    function activateOption(index: number) {
+      const question = currentQuestion();
+      const option = currentOptions()[index];
+      if (!question || !option) return;
+      optionIndex = index;
+      if (option.isOther) {
+        openCustomEditor();
+        return;
+      }
+      if (question.multiSelect) {
+        toggleMultiOption(currentTab, option.label);
+        refresh();
+        return;
+      }
+      saveSingleOption(currentTab, option.label);
+      advanceAfterSingleAnswer();
+    }
+
     function handleInput(data: string) {
       if (editMode) {
-        if (matchesKey(data, Key.escape)) {
-          editMode = false;
-          editor.setText("");
-          refresh();
+        if (matchesKey(data, Key.escape) && !editor.isShowingAutocomplete()) {
+          closeCustomEditor();
           return;
         }
         editor.handleInput(data);
@@ -161,22 +171,20 @@ export async function runAskUserUi(
         return;
       }
 
-      if (showSubmitTab) {
-        if (matchesKey(data, Key.tab) || matchesKey(data, Key.right) || data === "l") {
-          currentTab = (currentTab + 1) % totalTabs;
-          optionIndex = 0;
-          refresh();
-          return;
-        }
-        if (matchesKey(data, Key.shift("tab")) || matchesKey(data, Key.left) || data === "h") {
-          currentTab = (currentTab - 1 + totalTabs) % totalTabs;
-          optionIndex = 0;
-          refresh();
-          return;
-        }
+      if (matchesKey(data, Key.tab) || matchesKey(data, Key.right) || data === "l") {
+        currentTab = (currentTab + 1) % totalTabs;
+        optionIndex = 0;
+        refresh();
+        return;
+      }
+      if (matchesKey(data, Key.shift("tab")) || matchesKey(data, Key.left) || data === "h") {
+        currentTab = (currentTab - 1 + totalTabs) % totalTabs;
+        optionIndex = 0;
+        refresh();
+        return;
       }
 
-      if (currentTab === questions.length) {
+      if (isSubmitTab()) {
         if (matchesKey(data, Key.enter) && allAnswered()) {
           finish(false);
         } else if (matchesKey(data, Key.escape)) {
@@ -199,6 +207,11 @@ export async function runAskUserUi(
         refresh();
         return;
       }
+      if (/^[1-9]$/.test(data)) {
+        const index = Number(data) - 1;
+        if (index < options.length) activateOption(index);
+        return;
+      }
       if (
         matchesKey(data, Key.space) &&
         question.multiSelect &&
@@ -210,17 +223,10 @@ export async function runAskUserUi(
       }
       if (matchesKey(data, Key.enter)) {
         const option = options[optionIndex];
-        if (option.isOther) {
-          editMode = true;
-          editor.setText(answers.get(currentTab)?.custom ?? "");
-          refresh();
-          return;
-        }
-        if (question.multiSelect) {
+        if (question.multiSelect && !option.isOther) {
           if (isAnswered(currentTab)) advanceAfterSingleAnswer();
         } else {
-          saveSingleOption(currentTab, option.label);
-          advanceAfterSingleAnswer();
+          activateOption(optionIndex);
         }
         return;
       }
@@ -259,19 +265,26 @@ export async function runAskUserUi(
           const focused = index === optionIndex;
           const prefix = focused ? theme.fg("accent", "> ") : "  ";
           const custom = answers.get(currentTab)?.custom;
-          const selected =
-            question.multiSelect &&
-            (option.isOther
-              ? Boolean(editMode ? editor.getText() || custom : custom)
-              : (answers.get(currentTab)?.selected ?? []).includes(option.label));
+          const selected = option.isOther
+            ? Boolean(editMode ? editor.getText().trim() || custom : custom)
+            : (answers.get(currentTab)?.selected ?? []).includes(option.label);
           const marker = question.multiSelect
             ? `${theme.fg(selected ? "success" : "dim", selected ? "[x]" : "[ ]")} `
             : "";
+          const labelColor = selected ? "success" : focused ? "accent" : "text";
           const label = option.isOther
             ? `${index + 1}. ${custom || TYPE_SOMETHING_LABEL}`
             : `${index + 1}. ${option.label}`;
           const description = option.isOther ? undefined : option.description;
-          addWrappedWithPrefix(prefix, `${marker}${theme.fg(focused ? "accent" : "text", label)}`);
+          addWrappedWithPrefix(prefix, `${marker}${theme.fg(labelColor, label)}`);
+          if (editMode && option.isOther) {
+            const indent = "     ";
+            const editorWidth = Math.max(1, renderWidth - visibleWidth(indent) * 2);
+            for (const line of editor.render(editorWidth)) {
+              lines.push(`${indent}${line}`);
+            }
+            continue;
+          }
           if (description) {
             addWrappedWithPrefix("     ", theme.fg("muted", description));
           }
@@ -280,30 +293,28 @@ export async function runAskUserUi(
 
       lines.push(theme.fg("accent", "─".repeat(renderWidth)));
 
-      if (showSubmitTab) {
-        const tabs: string[] = ["← "];
-        for (let index = 0; index < questions.length; index++) {
-          const answered = isAnswered(index);
-          const mark = answered ? "* " : "  ";
-          const text = ` ${mark}Q${index + 1} `;
-          tabs.push(
-            currentTab === index
-              ? `${theme.bg("selectedBg", theme.fg("text", text))} `
-              : `${theme.fg(answered ? "success" : "muted", text)} `,
-          );
-        }
-        const submitText = " ✓ Submit ";
+      const tabs: string[] = ["← "];
+      for (let index = 0; index < questions.length; index++) {
+        const answered = isAnswered(index);
+        const mark = answered ? "* " : "  ";
+        const text = ` ${mark}Q${index + 1} `;
         tabs.push(
-          currentTab === questions.length
-            ? theme.bg("selectedBg", theme.fg("text", submitText))
-            : theme.fg(allAnswered() ? "success" : "dim", submitText),
+          currentTab === index
+            ? `${theme.bg("selectedBg", theme.fg("text", text))} `
+            : `${theme.fg(answered ? "success" : "muted", text)} `,
         );
-        tabs.push(" →");
-        addWrappedWithPrefix(" ", tabs.join(""));
-        lines.push("");
       }
+      const submitText = " ✓ Submit ";
+      tabs.push(
+        isSubmitTab()
+          ? theme.bg("selectedBg", theme.fg("text", submitText))
+          : theme.fg(allAnswered() ? "success" : "dim", submitText),
+      );
+      tabs.push(" →");
+      addWrappedWithPrefix(" ", tabs.join(""));
+      lines.push("");
 
-      if (currentTab === questions.length) {
+      if (isSubmitTab()) {
         for (let index = 0; index < questions.length; index++) {
           const answer = answers.get(index);
           addWrappedWithPrefix(
@@ -328,25 +339,16 @@ export async function runAskUserUi(
         addWrappedWithPrefix(" ", theme.fg("text", question.question));
         lines.push("");
         renderOptions();
-        if (editMode) {
-          lines.push("");
-          addWrappedWithPrefix(" ", theme.fg("muted", "Your answer:"));
-          for (const line of editor.render(Math.max(1, renderWidth - 2))) {
-            lines.push(` ${line}`);
-          }
-        }
       }
 
       lines.push("");
       let help: string;
       if (editMode) {
-        help = "←/→ move • Backspace delete • Enter submit • Esc back";
-      } else if (currentTab === questions.length) {
+        help = "Enter submit • Shift+Enter newline • Esc back";
+      } else if (isSubmitTab()) {
         help = "Tab/←→/hl navigate • Enter submit • Esc cancel";
-      } else if (showSubmitTab) {
-        help = `Tab/←→/hl navigate • ↑↓/jk select • ${question?.multiSelect ? "Enter next • Space toggle" : "Enter confirm"} • Esc cancel`;
       } else {
-        help = "↑↓/jk navigate • Enter select • Esc cancel";
+        help = `Tab/←→/hl navigate • ↑↓/jk 1-9 select • ${question?.multiSelect ? "Enter next • Space toggle" : "Enter confirm"} • Esc cancel`;
       }
       addWrappedWithPrefix(" ", theme.fg("dim", help));
       lines.push(theme.fg("accent", "─".repeat(renderWidth)));

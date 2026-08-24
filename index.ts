@@ -11,6 +11,8 @@ import {
 } from "./schema.ts";
 import { runAskUserUi } from "./ui.ts";
 
+const ASK_TOOL_DESCRIPTION = `Clarify ambiguous requirements with 1-${MAX_QUESTIONS} questions and ${MIN_OPTIONS}-${MAX_OPTIONS} options each.`;
+
 export default function (pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
@@ -18,8 +20,8 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: "ask_user",
       label: "Ask User",
-      description: `Clarify ambiguous requirements with 1-${MAX_QUESTIONS} questions and ${MIN_OPTIONS}-${MAX_OPTIONS} options each.`,
-      promptSnippet: `Clarify ambiguous requirements with 1-${MAX_QUESTIONS} questions and ${MIN_OPTIONS}-${MAX_OPTIONS} options each.`,
+      description: ASK_TOOL_DESCRIPTION,
+      promptSnippet: ASK_TOOL_DESCRIPTION,
       promptGuidelines: [
         "Give each option a short label and description.",
         'Do not author "Other" or "Type something." options; "Type something." is appended automatically.',
@@ -41,14 +43,12 @@ export default function (pi: ExtensionAPI) {
       renderCall(args, theme) {
         const questions = Array.isArray(args.questions) ? args.questions : [];
         const count = questions.length;
-        let text =
+        return new Text(
           theme.fg("toolTitle", theme.bold("ask_user ")) +
-          theme.fg("muted", `${count} question${count === 1 ? "" : "s"}`);
-        const first = questions[0]?.question;
-        if (typeof first === "string" && first.trim()) {
-          text += theme.fg("dim", ` — ${first.trim()}`);
-        }
-        return new Text(text, 0, 0);
+            theme.fg("muted", `${count} question${count === 1 ? "" : "s"}`),
+          0,
+          0,
+        );
       },
 
       renderResult(result, _options, theme) {
@@ -61,8 +61,8 @@ export default function (pi: ExtensionAPI) {
           return new Text(theme.fg("warning", "Cancelled"), 0, 0);
         }
         const lines = details.answers.map(
-          (answer, index) =>
-            `${theme.fg("success", "✓ ")}${theme.fg("accent", `Q${index + 1}`)}: ${formatAnswerParts(answer)}`,
+          (answer) =>
+            `${theme.fg("success", "✓ ")}${theme.fg("accent", answer.question)}: ${formatAnswerParts(answer)}`,
         );
         return new Text(lines.join("\n"), 0, 0);
       },

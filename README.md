@@ -44,8 +44,9 @@ User answered:
 
 ## Controls
 
-- ↑↓ move; Enter selects single-select options, opens `Type something.`, advances answered multi-select questions, or submits.
-- Space toggles multi-select options.
+- ↑↓ or 1-9 select; Enter confirms single-select, opens `Type something.`, advances answered multi-select questions, or submits.
+- Space toggles multi-select options. Selected labels use success color.
 - Tab / Shift+Tab moves between questions.
 - h/l and j/k also navigate between questions and options.
-- Esc cancels (or leaves the editor).
+- Esc cancels, or keeps the custom-input draft and leaves the editor.
+- In `Type something.`, Enter submits, Shift+Enter or `\\`+Enter inserts a newline.
