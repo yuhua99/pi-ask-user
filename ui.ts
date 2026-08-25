@@ -18,7 +18,8 @@ export async function runAskUserUi(
   questions: QuestionData[],
 ): Promise<AskUserDetails> {
   const result = await ctx.ui.custom<AskUserDetails>((tui, theme, _keybindings, done) => {
-    const totalTabs = questions.length + 1;
+    const hasReviewTab = questions.length > 1;
+    const totalTabs = questions.length + (hasReviewTab ? 1 : 0);
     let currentTab = 0;
     let optionIndex = 0;
     let editMode = false;
@@ -54,7 +55,7 @@ export async function runAskUserUi(
     }
 
     function isSubmitTab() {
-      return currentTab === questions.length;
+      return hasReviewTab && currentTab === questions.length;
     }
 
     function currentOptions(): RenderOption[] {
@@ -108,16 +109,27 @@ export async function runAskUserUi(
       writeAnswer(index, selected, custom);
     }
 
+    function completeOrReview() {
+      if (allAnswered() && !hasReviewTab) {
+        finish(false);
+        return;
+      }
+      if (allAnswered()) {
+        currentTab = questions.length;
+        optionIndex = 0;
+      }
+      refresh();
+    }
+
     function advanceAfterSingleAnswer() {
       const nextQuestion = currentTab + 1;
       if (nextQuestion < questions.length && !isAnswered(nextQuestion)) {
         currentTab = nextQuestion;
         optionIndex = 0;
-      } else if (allAnswered()) {
-        currentTab = questions.length;
-        optionIndex = 0;
+        refresh();
+        return;
       }
-      refresh();
+      completeOrReview();
     }
 
     function openCustomEditor() {
@@ -126,17 +138,22 @@ export async function runAskUserUi(
       refresh();
     }
 
+    function leaveCustomEditor() {
+      editMode = false;
+      if (!hasReviewTab && currentQuestion()?.multiSelect) optionIndex = 0;
+    }
+
     function closeCustomEditor() {
       saveCustom(currentTab, editor.getText().trim());
-      editMode = false;
+      leaveCustomEditor();
       refresh();
     }
 
     editor.onSubmit = (value) => {
       saveCustom(currentTab, value.trim());
-      editMode = false;
-      refresh();
+      leaveCustomEditor();
       const question = currentQuestion();
+      refresh();
       if (question && !question.multiSelect && isAnswered(currentTab)) {
         advanceAfterSingleAnswer();
       }
@@ -160,6 +177,13 @@ export async function runAskUserUi(
       advanceAfterSingleAnswer();
     }
 
+    function switchTab(delta: number) {
+      if (!hasReviewTab) return;
+      currentTab = (currentTab + delta + totalTabs) % totalTabs;
+      optionIndex = 0;
+      refresh();
+    }
+
     function handleInput(data: string) {
       if (editMode) {
         if (matchesKey(data, Key.escape) && !editor.isShowingAutocomplete()) {
@@ -172,15 +196,11 @@ export async function runAskUserUi(
       }
 
       if (matchesKey(data, Key.tab) || matchesKey(data, Key.right) || data === "l") {
-        currentTab = (currentTab + 1) % totalTabs;
-        optionIndex = 0;
-        refresh();
+        switchTab(1);
         return;
       }
       if (matchesKey(data, Key.shift("tab")) || matchesKey(data, Key.left) || data === "h") {
-        currentTab = (currentTab - 1 + totalTabs) % totalTabs;
-        optionIndex = 0;
-        refresh();
+        switchTab(-1);
         return;
       }
 
@@ -293,26 +313,28 @@ export async function runAskUserUi(
 
       lines.push(theme.fg("accent", "─".repeat(renderWidth)));
 
-      const tabs: string[] = ["← "];
-      for (let index = 0; index < questions.length; index++) {
-        const answered = isAnswered(index);
-        const mark = answered ? "* " : "  ";
-        const text = ` ${mark}Q${index + 1} `;
+      if (hasReviewTab) {
+        const tabs: string[] = ["← "];
+        for (let index = 0; index < questions.length; index++) {
+          const answered = isAnswered(index);
+          const mark = answered ? "* " : "  ";
+          const text = ` ${mark}Q${index + 1} `;
+          tabs.push(
+            currentTab === index
+              ? `${theme.bg("selectedBg", theme.fg("text", text))} `
+              : `${theme.fg(answered ? "success" : "muted", text)} `,
+          );
+        }
+        const submitText = " ✓ Submit ";
         tabs.push(
-          currentTab === index
-            ? `${theme.bg("selectedBg", theme.fg("text", text))} `
-            : `${theme.fg(answered ? "success" : "muted", text)} `,
+          isSubmitTab()
+            ? theme.bg("selectedBg", theme.fg("text", submitText))
+            : theme.fg(allAnswered() ? "success" : "dim", submitText),
         );
+        tabs.push(" →");
+        addWrappedWithPrefix(" ", tabs.join(""));
+        lines.push("");
       }
-      const submitText = " ✓ Submit ";
-      tabs.push(
-        isSubmitTab()
-          ? theme.bg("selectedBg", theme.fg("text", submitText))
-          : theme.fg(allAnswered() ? "success" : "dim", submitText),
-      );
-      tabs.push(" →");
-      addWrappedWithPrefix(" ", tabs.join(""));
-      lines.push("");
 
       if (isSubmitTab()) {
         for (let index = 0; index < questions.length; index++) {
@@ -348,7 +370,12 @@ export async function runAskUserUi(
       } else if (isSubmitTab()) {
         help = "Tab/←→/hl navigate • Enter submit • Esc cancel";
       } else {
-        help = `Tab/←→/hl navigate • ↑↓/jk 1-9 select • ${question?.multiSelect ? "Enter next • Space toggle" : "Enter confirm"} • Esc cancel`;
+        const navigation = hasReviewTab ? "Tab/←→/hl navigate • " : "";
+        const multiSelectAction = hasReviewTab ? "Enter next" : "Enter submit";
+        const action = question?.multiSelect
+          ? `${multiSelectAction} • Space toggle`
+          : "Enter confirm";
+        help = `${navigation}↑↓/jk 1-9 select • ${action} • Esc cancel`;
       }
       addWrappedWithPrefix(" ", theme.fg("dim", help));
       lines.push(theme.fg("accent", "─".repeat(renderWidth)));
