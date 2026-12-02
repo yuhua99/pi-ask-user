@@ -13,13 +13,13 @@
     "lint": "oxlint"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "0.83.0",
-    "@earendil-works/pi-tui": "0.83.0",
-    "@types/node": "^25.2.3",
-    "oxfmt": "^0.63.0",
-    "oxlint": "^1.69.0",
-    "typebox": "1.3.7",
-    "typescript": "^5.9.3"
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
+    "@types/node": "^26.6.11",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "typebox": "1.3.27",
+    "typescript": "^7.0.2"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
